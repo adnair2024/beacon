@@ -24,6 +24,9 @@ type DeviceSegments struct {
 	Enabled *bool `toml:"enabled,omitempty"` // nil means true
 	Reverse bool  `toml:"reverse,omitempty"` // segment 0 is on the "wrong" end
 	Count   int   `toml:"count,omitempty"`   // overrides a bad parse of the API
+	// OneAtATime sends one request per segment, for strips that apply only the
+	// last index of a segment list.
+	OneAtATime bool `toml:"one_at_a_time,omitempty"`
 }
 
 // CapsCache is the last capabilities read from the API for a device, so
@@ -102,6 +105,18 @@ type Pomo struct {
 	Progress          string `toml:"progress"`           // bar | solid (bar needs segment support)
 	ProgressDirection string `toml:"progress_direction"` // drain | fill
 	ProgressDim       int    `toml:"progress_dim"`       // brightness % of unfilled segments
+	// ProgressUnfilledColor tints the unfilled part of the bar; empty keeps the phase color.
+	ProgressUnfilledColor string `toml:"progress_unfilled_color"`
+	// ProgressDimByColor dims the unfilled part by darkening its color instead
+	// of lowering its segment brightness, for strips that don't visibly honor
+	// per-segment brightness.
+	ProgressDimByColor bool `toml:"progress_dim_by_color"`
+	// ProgressUnfilledBreakColor is the unfilled tint during breaks; empty
+	// falls back to ProgressUnfilledColor.
+	ProgressUnfilledBreakColor string `toml:"progress_unfilled_break_color"`
+	// EndingColor replaces the phase color for the last minute of a running
+	// phase; empty turns it off.
+	EndingColor string `toml:"ending_color"`
 }
 
 // Effects names the effect for each color role (see package effect). Empty
@@ -127,6 +142,8 @@ type Idle struct {
 type TUI struct {
 	Theme       string `toml:"theme"` // auto | dark | light
 	ShowSeconds bool   `toml:"show_seconds"`
+	// Animations plays a chase on the light when the TUI opens and quits.
+	Animations bool `toml:"animations"`
 }
 
 // Schedule only names the active schedule. The schedule itself (days,
@@ -249,6 +266,15 @@ func (c Config) Validate() []error {
 	col("pomo.focus_color", c.Pomo.FocusColor)
 	col("pomo.short_break_color", c.Pomo.ShortBreakColor)
 	col("pomo.long_break_color", c.Pomo.LongBreakColor)
+	if c.Pomo.ProgressUnfilledColor != "" {
+		col("pomo.progress_unfilled_color", c.Pomo.ProgressUnfilledColor)
+	}
+	if c.Pomo.ProgressUnfilledBreakColor != "" {
+		col("pomo.progress_unfilled_break_color", c.Pomo.ProgressUnfilledBreakColor)
+	}
+	if c.Pomo.EndingColor != "" {
+		col("pomo.ending_color", c.Pomo.EndingColor)
+	}
 	if c.Pomo.LongEvery < 1 {
 		bad("pomo.long_every", "must be >= 1")
 	}

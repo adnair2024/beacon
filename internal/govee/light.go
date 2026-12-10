@@ -18,6 +18,9 @@ type Device struct {
 	// applied only where indices go on the wire (the cloud backend), so
 	// everything above that thinks in "segment 0 = the first one".
 	SegReverse bool
+	// SegSingle makes the cloud backend address one segment per request, for a
+	// strip that only applies the last index of a list.
+	SegSingle bool
 }
 
 // Segment is one addressable section of a segmented strip.

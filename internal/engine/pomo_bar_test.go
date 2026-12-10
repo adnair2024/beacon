@@ -121,6 +121,52 @@ func TestBarConfigSwitches(t *testing.T) {
 	}
 }
 
+func TestUnfilledBarColor(t *testing.T) {
+	at := t0.Add(5 * 150 * time.Second) // half drained
+	blue := color.RGB{R: 0, G: 0, B: 255}
+	pink := color.RGB{R: 255, G: 79, B: 163}
+	r, _ := barAt(t, func(c *config.Config) { c.Pomo.ProgressUnfilledColor = "#0000FF" }, stripCaps(10), nil, at)
+	for _, s := range r.Layer.State.Segments {
+		want := pink
+		if s.Index >= 5 {
+			want = blue
+		}
+		if s.Color != want {
+			t.Fatalf("segment %d: %+v, want %+v", s.Index, s.Color, want)
+		}
+	}
+	// Segments switched off at dim 0 stay black rather than taking the tint.
+	r, _ = barAt(t, func(c *config.Config) { c.Pomo.ProgressUnfilledColor = "#0000FF"; c.Pomo.ProgressDim = 0 }, stripCaps(10), nil, at)
+	if s := r.Layer.State.Segments[9]; s.Color != (color.RGB{}) {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestUnfilledBarColorDuringBreaks(t *testing.T) {
+	orange := color.RGB{R: 255, G: 140}
+	// 26 minutes in is one minute into the short break: 8 of 10 segments still lit.
+	r, _ := barAt(t, func(c *config.Config) {
+		c.Pomo.ProgressUnfilledColor = "#0000FF"
+		c.Pomo.ProgressUnfilledBreakColor = "#FF8C00"
+	}, stripCaps(10), nil, t0.Add(26*time.Minute))
+	segs := r.Layer.State.Segments
+	if segs[9].Color != orange || segs[0].Color == orange {
+		t.Fatalf("break tail orange, lit part keeps the break color: %+v", segs)
+	}
+}
+
+func TestDimByColorDarkensTheTailInsteadOfDimmingIt(t *testing.T) {
+	at := t0.Add(5 * 150 * time.Second) // half drained
+	r, _ := barAt(t, func(c *config.Config) { c.Pomo.ProgressDimByColor = true; c.Pomo.ProgressDim = 10 }, stripCaps(10), nil, at)
+	segs := r.Layer.State.Segments
+	if got := segs[0]; got.Brightness != 100 || got.Color != (color.RGB{R: 255, G: 79, B: 163}) {
+		t.Fatalf("lit part untouched: %+v", got)
+	}
+	if got := segs[9]; got.Brightness != 100 || got.Color != (color.RGB{R: 25, G: 7, B: 16}) {
+		t.Fatalf("tail is a darker pink at full segment brightness: %+v", got)
+	}
+}
+
 func TestPausedBarKeepsItsShapeAtTwentyPercent(t *testing.T) {
 	paused := func(p state.Pomo, ps pomo.Settings) state.Pomo {
 		p, _ = pomo.Pause(p, t0.Add(5*150*time.Second), ps)

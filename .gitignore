@@ -43,3 +43,20 @@ dist/
 # Build output from `go build ./cmd/beacon` in the repo root
 /beacon
 /beacon.exe
+
+# Local beacon config and state: config.toml can hold api_key, and state,
+# logs and backups can carry device ids. Keep them out of the repo.
+/config.toml
+*.toml.bak
+state.json
+*.log
+
+# Private keys and credentials
+*.pem
+*.key
+*.p12
+credentials*.json
+secrets*.json
+
+# Claude Code per-user settings
+.claude/settings.local.json

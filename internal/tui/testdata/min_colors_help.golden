@@ -6,13 +6,13 @@
 │    Claude                                                │
 │  ▸    working          #FF8C00    solid                  │
 │    ↓ more                                                │
-│              working                                     │
-│              #FF8C00 · solid · 100%                      │
 │  ──────────────────────────────────────────────────────  │
 │                                                          │
-│  ↑/↓   move           d         delete     c clear       │
-│  enter edit           1-6       tabs       ? help        │
-│  e     effect/cycle   tab       next tab   q quit        │
-│  s     save           shift+tab prev tab                 │
-│  a     add color      o         override                 │
+│  ↑/↓   move           tab       next tab                 │
+│  enter edit           shift+tab prev tab                 │
+│  e     effect/cycle   o         override                 │
+│  s     save           c         clear                    │
+│  a     add color      ?         help                     │
+│  d     delete         q         quit                     │
+│  1-6   tabs           Q         lights off + quit        │
 ╰──────────────────────────────────────────────────────────╯

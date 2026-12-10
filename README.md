@@ -62,6 +62,8 @@ beacon
 - [x] TUI shell: Dashboard (live strip, which layer won and why, per-mode summary), Devices, Log, Colors, and an override picker; runs the engine itself, or attaches as a viewer if a daemon is already driving
 - [x] TUI **Colors** tab: edit every Claude/Pomo color with a live preview, cycle effects, save
 - [x] Software effects: `solid`, `pulse`, `breathe`, `flash`, `rainbow`
+- [x] `pulse` / `breathe` played on the light as 2-second brightness steps for Claude working and a running pomodoro; last-minute pomodoro color; tinted unfilled bar
+- [x] Optional open/quit chase on the light (`tui.animations`), and `Q` to turn the lights off and quit
 - [x] Cloud backend (primary): device SKU and capabilities are read from `/user/devices` at runtime (no model is hard-coded), per-device and per-account rate limiters, 429 backoff, capability checks, redundant-command skipping
 - [x] `beacon devices list`, `beacon devices test <name>`, `beacon set --device NAME`
 - [x] Command coalescing (rapid state flips collapse into the last one) and multi-device fan-out
@@ -119,7 +121,7 @@ This writes `dist/beacon_<version>_<os>_<arch>.{tar.gz,zip}` and `dist/checksums
 
 | Mode | When | What it means |
 |---|---|---|
-| **engine** | nothing else is running and a device resolves | the TUI runs the engine loop itself and drives the light; quitting stops the engine but leaves the light as it is |
+| **engine** | nothing else is running and a device resolves | the TUI runs the engine loop itself and drives the light; quitting stops the engine but leaves the light as it is (`Q` turns it off first) |
 | **viewer** | a `beacon daemon` (or another TUI) holds the engine lock | the TUI shows exactly what the daemon is doing; overrides and clears you make are sent through the state file |
 | **offline** | no API key or no device | nothing is sent to a light, but the dashboard still shows what the engine *would* do and you can edit colors |
 
@@ -132,6 +134,9 @@ Tabs: `1` Dashboard, `2` Pomo, `3` Schedule, `4` Devices, `5` Log, `6` Colors.
 | `c` | clear the override |
 | `?` | toggle full help |
 | `q` / `ctrl+c` | quit |
+| `Q` | turn the lights off and quit; they stay off until the TUI is opened again |
+
+With `tui.animations = true` (off by default) and a segmented strip, opening and quitting the TUI play a short chase on the light: the strip turns white and one red segment steps from segment 0 to the last, then whatever was showing comes back (or, after `Q`, the light goes off). Keys are ignored while the chase plays; `ctrl+c` cuts it short and puts things back. The frames are written as short-lived overrides, so a running daemon plays them too, and a TUI that crashes mid-chase can't leave a frame on the light for more than 30 seconds.
 
 On the Pomo tab: `space` starts (idle, or when a finished phase is waiting for you), pauses, or resumes; `s` skips to the next phase; `x` stops.
 
@@ -228,11 +233,14 @@ name = "desk"
 reverse = true     # segment 0 <-> last, applied only when talking to the API
 # enabled = false  # ignore segments for this device
 # count = 10       # override a bad parse of the API's segment count
+# one_at_a_time = true  # one request per segment, for strips that only apply
+#                       # the last index of a multi-segment request
 ```
 
 How beacon talks to the API about segments:
 - **Batched and change-only:** one request per distinct color and one per distinct brightness, and only for segments that changed. Moving a progress bar by one segment is one request.
-- **Segment state can't be read back** (`/device/state` returns nothing for it), so beacon remembers what it last sent. After any error it forgets and resends everything.
+- **Segment state can't be read back** (`/device/state` returns nothing for it), so beacon remembers what it last sent, one request at a time. After an error from the light or the network it forgets and resends everything. If a request is held back by beacon's own rate limiter, rejected with a 429, or cut off by a deadline, what earlier requests did still stands, so only the unsent part is retried.
+- **`one_at_a_time`:** if a strip lights only one segment of each group you set, it is applying only the last index in each request. Setting `one_at_a_time = true` on that device sends one request per segment instead, which is slower.
 - **A whole-strip color or brightness command resets the segments**, so beacon sends those first and resends the segments after them. Going from segments back to a plain color forces the whole-strip command even if the value looks unchanged.
 - Devices without segments get the first segment's color as a whole-strip color instead of an error, unless they can't show color at all.
 
@@ -246,6 +254,9 @@ How beacon talks to the API about segments:
 - **Stopping** leaves the light as it is (like `beacon clear`) unless nothing else wants it and `idle.action = "off"`.
 - **Priority:** a working/waiting Claude session or a manual override takes the light over the timer; the timer keeps counting underneath.
 - **Progress bar (segmented strips):** with `pomo.progress = "bar"` (the default) and a device that advertises segments, the running timer is a bar instead of a solid color: every segment lit in the phase color at the start, then one segment dims every `length / segments` (2m30s for a 25-minute focus block over 10 segments), starting from the far end so the lit part retracts toward segment 0. Dimmed segments sit at `pomo.progress_dim` percent (default 20). `pomo.progress_direction = "fill"` runs it the other way. Paused shows the same bar at 20%. Devices without segments (or `progress = "solid"`) get the solid color. The daemon wakes exactly at each boundary and sends one request for the one segment that changed.
+- **Bar options:** `pomo.progress_unfilled_color` tints the unfilled part of the bar (empty keeps the phase color), and `pomo.progress_unfilled_break_color` does the same during breaks (empty falls back to the focus tint). Segments switched off (`progress_dim = 0`) stay black. If your strip doesn't visibly honor per-segment brightness, `pomo.progress_dim_by_color = true` dims the unfilled part by darkening its color instead.
+- **Last-minute warning:** `pomo.ending_color` replaces the phase color for the last minute of a running phase (empty, the default, turns it off).
+- **Effects:** a running phase plays its `pulse` or `breathe` effect on the light (see [Effects](#effects)); paused and waiting phases don't.
 - Over the cloud API each phase change is one or two commands, which is well inside the rate limits. The three-flash effect on a phase end sends about six brightness commands over four seconds.
 
 ## Claude Code status on the light
@@ -309,13 +320,32 @@ waiting = "#2979FF"
 [effects]            # solid | pulse | breathe | flash | rainbow
 claude_working = "pulse"
 claude_waiting = "flash"
+
+[pomo]
+progress = "bar"                 # bar | solid
+progress_direction = "drain"     # drain | fill
+progress_dim = 20                # brightness % of the unfilled part
+# progress_unfilled_color = "#202020"
+# progress_unfilled_break_color = "teal"
+# progress_dim_by_color = true
+# ending_color = "red"           # the last minute of a running phase
+
+[tui]
+theme = "auto"                   # auto | dark | light
+show_seconds = true
+animations = false               # the open/quit chase on the light
 ```
 
 The Govee API key is read from `GOVEE_API_KEY` first, then `api_key` in the config file. It is never printed in full.
 
 ### Effects
 
-Effects are computed in beacon and sent to the light as a stream of brightness/color updates. Govee's Cloud API allows about 2 control requests per second per device (burst 6), so animated effects over the cloud would be a slideshow and would trip the limiter. Beacon has no LAN backend (Govee's cloud API covers what it needs), so treat effects as a preview in the TUI: the engine drives cloud devices with a solid color.
+Effects are computed in beacon. Govee's Cloud API allows about 2 control requests per second per device (burst 6), so a smooth animation can't go over the cloud. Instead, `pulse` and `breathe` are played as a staircase of brightness steps, one every 2 seconds (one request per step; segments sharing a brightness go in the same request):
+
+- `pulse` alternates between full and 50% brightness.
+- `breathe` runs 30% → 65% → 100% → 65% and repeats.
+
+They play on the light for Claude's **working** state (in `override` and `split` mode, not `accent`) and for a **running** pomodoro phase. On a progress bar only the fully lit segments step, so the dimmed tail stays as it is. `flash` and `rainbow`, and any effect on other states, are sent as a solid color; the TUI preview animates every effect as it would look on a light that could keep up. Beacon has no LAN backend (Govee's cloud API covers what it needs).
 
 ## Notes
 

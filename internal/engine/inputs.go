@@ -150,6 +150,13 @@ func pomoInput(cfg config.Config, st pomo.Status, pal color.Palette, caps govee.
 	switch st.State {
 	case pomo.Running:
 		p.Boundary = st.Boundary
+		if cfg.Pomo.EndingColor != "" {
+			e, err := color.Parse(cfg.Pomo.EndingColor, pal)
+			if err != nil {
+				return nil, fmt.Errorf("pomo.ending_color: %w", err)
+			}
+			p.Ending = &e
+		}
 	case pomo.Paused:
 		p.Layer.State.Brightness = pausedBrightness
 	case pomo.Waiting:
@@ -200,6 +207,30 @@ func BarSegments(cfg config.Config, caps govee.Capabilities, st pomo.Status, c c
 		return nil
 	}
 	segs := st.BarSegments(n, cfg.Pomo.ProgressDirection, cfg.Pomo.ProgressDim, c, caps.SegBrightness)
+	tint := cfg.Pomo.ProgressUnfilledColor
+	if st.Phase != pomo.Focus && cfg.Pomo.ProgressUnfilledBreakColor != "" {
+		tint = cfg.Pomo.ProgressUnfilledBreakColor
+	}
+	if tint != "" {
+		// Only recolor segments that are dimmed, not the ones switched off (black).
+		if u, err := color.Parse(tint, cfg.UserPalette()); err == nil {
+			for i := st.Filled(n, cfg.Pomo.ProgressDirection); i < n; i++ {
+				if segs[i].Color == c {
+					segs[i].Color = u
+				}
+			}
+		}
+	}
+	if cfg.Pomo.ProgressDimByColor {
+		// Darken the unfilled segments' color and leave their brightness alone.
+		for i := st.Filled(n, cfg.Pomo.ProgressDirection); i < n; i++ {
+			if b := segs[i].Brightness; b > 0 && b < 100 {
+				c := segs[i].Color
+				segs[i].Color = color.RGB{R: uint8(int(c.R) * b / 100), G: uint8(int(c.G) * b / 100), B: uint8(int(c.B) * b / 100)}
+				segs[i].Brightness = 100
+			}
+		}
+	}
 	for i := range segs {
 		segs[i].Index += off
 	}

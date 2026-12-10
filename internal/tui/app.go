@@ -105,6 +105,7 @@ type app struct {
 	helpOn   bool
 	status   string
 	statusE  bool
+	anim     *animState // the open/quit chase while one is playing
 }
 
 func newApp(o Options) *app {
@@ -123,7 +124,11 @@ func newApp(o Options) *app {
 }
 
 func (a *app) Init() tea.Cmd {
-	return tea.Batch(tick(), a.snapCmd(), tailLog(a.o.LogPath), loadSchedCmd(a.o.SchedDir, a.cfg.Schedule.Profile))
+	cmds := []tea.Cmd{tick(), a.snapCmd(), tailLog(a.o.LogPath), loadSchedCmd(a.o.SchedDir, a.cfg.Schedule.Profile)}
+	if a.canAnimate() {
+		cmds = append(cmds, a.startAnim(animOpen, false))
+	}
+	return tea.Batch(cmds...)
 }
 
 func tick() tea.Cmd { return tea.Tick(frameEvery, func(t time.Time) tea.Msg { return tickMsg(t) }) }
@@ -200,6 +205,12 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.onOverride(msg)
 	case pomoMsg:
 		return a, a.onPomo(msg)
+	case animStartMsg:
+		return a, a.onAnimStart(msg)
+	case animTickMsg:
+		return a, a.onAnimTick()
+	case animDoneMsg:
+		return a, a.onAnimDone(msg)
 	case schedLoadedMsg, schedSavedMsg:
 		return a, a.sched.update(msg, a.schedEnv())
 	case tea.KeyMsg:
@@ -231,7 +242,13 @@ func (a *app) onOverride(m overrideMsg) tea.Cmd {
 
 func (a *app) handleKey(k tea.KeyMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
+		if a.anim != nil {
+			return a.abortAnim()
+		}
 		return tea.Quit
+	}
+	if a.anim != nil { // the chase owns the light until it ends
+		return nil
 	}
 	if a.picker.open {
 		cmd, st := a.picker.update(k, a.cfg.UserPalette())
@@ -248,7 +265,9 @@ func (a *app) handleKey(k tea.KeyMsg) tea.Cmd {
 	}
 	switch {
 	case isKey(k, gk.Quit):
-		return tea.Quit
+		return a.quit(false)
+	case isKey(k, gk.QuitOff):
+		return a.quit(true)
 	case isKey(k, gk.Next):
 		a.tab = (a.tab + 1) % numTabs
 	case isKey(k, gk.Prev):
@@ -346,7 +365,7 @@ func (a *app) helpKeys(w int) keyMap {
 			return keyMap{short: local, full: local}
 		}
 	}
-	full := append(append([]key.Binding{}, local...), gk.Tab, gk.Next, gk.Prev, gk.Override, gk.Clear, gk.Help, gk.Quit)
+	full := append(append([]key.Binding{}, local...), gk.Tab, gk.Next, gk.Prev, gk.Override, gk.Clear, gk.Help, gk.Quit, gk.QuitOff)
 	// Short help: drop the least important bindings until it fits the width.
 	// The help widget's own truncation is unreliable, so measure instead.
 	drop := []key.Binding{gk.Clear, gk.Override}

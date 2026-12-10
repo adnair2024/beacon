@@ -7,11 +7,12 @@ import (
 
 // Global keys.
 type globalKeys struct {
-	Quit, Next, Prev, Tab, Override, Clear, Help key.Binding
+	Quit, QuitOff, Next, Prev, Tab, Override, Clear, Help key.Binding
 }
 
 var gk = globalKeys{
 	Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+	QuitOff:  key.NewBinding(key.WithKeys("Q"), key.WithHelp("Q", "lights off + quit")),
 	Next:     key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next tab")),
 	Prev:     key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev tab")),
 	Tab:      key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6"), key.WithHelp("1-6", "tabs")),

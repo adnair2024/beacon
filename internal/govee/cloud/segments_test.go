@@ -311,6 +311,23 @@ func TestErrorsDropSegmentMemoryAndSurface(t *testing.T) {
 	}
 }
 
+func TestOneAtATimeSendsEachSegmentOnItsOwn(t *testing.T) {
+	rs, c := newRaw(t)
+	d := h612f(t)
+	d.SegSingle = true
+	l := c.Light(d)
+	if err := l.SetSegments(context.Background(), []govee.Segment{seg(5, "#0000FF", 8), seg(6, "#0000FF", 8), seg(7, "#0000FF", 8)}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`segmentedColorRgb {"rgb":255,"segment":[5]}`, `segmentedColorRgb {"rgb":255,"segment":[6]}`, `segmentedColorRgb {"rgb":255,"segment":[7]}`,
+		`segmentedBrightness {"brightness":8,"segment":[5]}`, `segmentedBrightness {"brightness":8,"segment":[6]}`, `segmentedBrightness {"brightness":8,"segment":[7]}`,
+	}
+	if got := short(t, rs.taken()); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %v", got)
+	}
+}
+
 func TestReversedStripMapsIndicesAtTheWireOnly(t *testing.T) {
 	rs, c := newRaw(t)
 	d := h612f(t)

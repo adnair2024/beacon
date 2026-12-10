@@ -85,5 +85,6 @@ func withDeviceConfig(d govee.Device, c config.Device) govee.Device {
 		d.Caps.SegmentCount = c.Segments.Count
 	}
 	d.SegReverse = c.Segments.Reverse && d.Caps.Segments
+	d.SegSingle = c.Segments.OneAtATime && d.Caps.Segments
 	return d
 }

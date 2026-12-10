@@ -142,11 +142,18 @@ func TestSplitOverAScheduleBlock(t *testing.T) {
 	p := schedule.Default()
 	r, _ := resolveSplit(t, splitCfg(nil), f, &p, stripCaps(10), at.Add(time.Second))
 	st := r.Layer.State
-	if st.Kelvin != 4800 || st.Brightness != 90 || len(st.Segments) != 2 {
+	if st.Kelvin != 4800 || st.Brightness != 90 || len(st.Segments) != 10 {
 		t.Fatalf("the schedule's whole-strip look stays, Claude is painted on top: %+v", st)
 	}
 	if st.Segments[0].Color != (color.RGB{R: 41, G: 121, B: 255}) { // waiting blue
 		t.Fatalf("%+v", st.Segments[0])
+	}
+	// The rest is painted in the kelvin's white so a kelvin command that leaves
+	// old segment colors alone (a pomodoro's tail) can't show through.
+	for _, s := range st.Segments[2:] {
+		if s.Color != color.FromKelvin(4800) || s.Brightness != 100 {
+			t.Fatalf("%+v", s)
+		}
 	}
 }
 

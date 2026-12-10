@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -40,7 +41,14 @@ func (l *Light) invalidate() { l.last, l.powerKnown, l.segs = govee.State{}, fal
 
 func (l *Light) send(ctx context.Context, typ, inst string, v any) error {
 	if err := l.c.control(ctx, l.dev, capability{Type: typ, Instance: inst, Value: v}); err != nil {
-		l.invalidate()
+		// A request held back locally or cut off by the caller's deadline leaves
+		// what earlier requests did intact, so only the unsent part is retried;
+		// forgetting everything would make a large repaint restart forever.
+		// A 429 means Govee rejected the request outright, so nothing changed.
+		var rl *RateLimitError
+		if !errors.As(err, &rl) && !errors.Is(err, ErrLocalLimit) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			l.invalidate()
+		}
 		return l.wrap(err)
 	}
 	return nil
@@ -143,6 +151,20 @@ func (l *Light) wireIndex(i int) int {
 	return i
 }
 
+// batches splits a group of segments into the requests to send for it: the
+// whole group, or one segment each on a strip that ignores all but the last
+// index of a list.
+func (l *Light) batches(group []int) [][]int {
+	if !l.dev.SegSingle {
+		return [][]int{group}
+	}
+	out := make([][]int, len(group))
+	for i, v := range group {
+		out[i] = []int{v}
+	}
+	return out
+}
+
 func (l *Light) wireIndices(idx []int) []int {
 	out := make([]int, len(idx))
 	for i, v := range idx {
@@ -196,24 +218,28 @@ func (l *Light) setSegments(ctx context.Context, segs []govee.Segment) error {
 	}
 	for _, k := range colorOrder {
 		group := colorGroups[k]
-		if err := l.send(ctx, typeSegment, instSegRGB, segColorValue{Segment: l.wireIndices(group), RGB: k}); err != nil {
-			return err // send() already dropped our memory
-		}
-		for _, i := range group {
-			cur := l.segs[i]
-			cur.Index, cur.Color = i, byIdx[i].Color
-			l.segs[i] = cur
+		for _, part := range l.batches(group) {
+			if err := l.send(ctx, typeSegment, instSegRGB, segColorValue{Segment: l.wireIndices(part), RGB: k}); err != nil {
+				return err // send() decided whether to drop our memory
+			}
+			for _, i := range part { // remember each part as it lands
+				cur := l.segs[i]
+				cur.Index, cur.Color = i, byIdx[i].Color
+				l.segs[i] = cur
+			}
 		}
 	}
 	for _, b := range briOrder {
 		group := briGroups[b]
-		if err := l.send(ctx, typeSegment, instSegBri, segBrightnessValue{Segment: l.wireIndices(group), Brightness: b}); err != nil {
-			return err
-		}
-		for _, i := range group {
-			cur := l.segs[i]
-			cur.Brightness = b
-			l.segs[i] = cur
+		for _, part := range l.batches(group) {
+			if err := l.send(ctx, typeSegment, instSegBri, segBrightnessValue{Segment: l.wireIndices(part), Brightness: b}); err != nil {
+				return err
+			}
+			for _, i := range part {
+				cur := l.segs[i]
+				cur.Brightness = b
+				l.segs[i] = cur
+			}
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/adnair2024/beacon/internal/color"
@@ -66,8 +67,35 @@ type Pomo struct {
 	// SegmentNext is when the progress bar next changes by a segment (zero if
 	// it isn't a bar or isn't running), so the loop sends one update then.
 	SegmentNext time.Time
+	// Ending, when set, replaces the phase color for the last EndingWarn of a
+	// running phase.
+	Ending *color.RGB
 	// Reason is shown on the dashboard, e.g. "pomodoro: focus 18:42 left".
 	Reason string
+}
+
+// EndingWarn is how long before a phase ends that Pomo.Ending takes over.
+const EndingWarn = time.Minute
+
+// recolor swaps the layer's phase color for c, in the whole-strip color and in
+// every segment that carries it; dimmed-and-tinted or black segments are kept.
+func recolor(l Layer, c color.RGB) Layer {
+	st := l.State
+	if st.Color == nil {
+		return l
+	}
+	old := *st.Color
+	st.Color = &c
+	segs := make([]govee.Segment, len(st.Segments))
+	copy(segs, st.Segments)
+	for i := range segs {
+		if segs[i].Color == old {
+			segs[i].Color = c
+		}
+	}
+	st.Segments = segs
+	l.State = st
+	return l
 }
 
 // Split-mode "waiting" pulse: Claude's segments alternate between full and
@@ -149,6 +177,9 @@ func Resolve(now time.Time, in Inputs) Result {
 	}
 	cl, claudeOn := resolveClaude(now, in.Claude)
 	if claudeOn && !splitActive(in) {
+		if in.Claude.Mode != "accent" && in.Claude.Status == "working" {
+			cl.Layer = animate(now, cl.Layer)
+		}
 		return cl
 	}
 	below := resolveBelow(now, in)
@@ -201,6 +232,11 @@ func composeSplit(now time.Time, in Inputs, cl, below Result) Result {
 				bri = PulseDim
 			}
 		}
+		if c.Status == "working" {
+			if pct, ok := animScale(now, cl.Layer.Effect); ok {
+				bri = max(1, bri*pct/100)
+			}
+		}
 	}
 	claudeSegs := make([]govee.Segment, k)
 	for i := range claudeSegs {
@@ -225,6 +261,22 @@ func composeSplit(now time.Time, in Inputs, cl, below Result) Result {
 		}
 	default:
 		st = below.Layer.State
+		if st.Kelvin != 0 && st.Color == nil && caps.Segments {
+			// A kelvin command may leave segment colors from an earlier layer (a
+			// pomodoro's tail) on the strip, so paint the rest of the strip too.
+			st.Segments = append([]govee.Segment(nil), st.Segments...)
+			white := color.FromKelvin(st.Kelvin)
+			for i := k; i < caps.SegmentCount; i++ {
+				if slices.ContainsFunc(st.Segments, func(s govee.Segment) bool { return s.Index == i }) {
+					continue
+				}
+				seg := govee.Segment{Index: i, Color: white}
+				if caps.SegBrightness {
+					seg.Brightness = 100
+				}
+				st.Segments = append(st.Segments, seg)
+			}
+		}
 	}
 	// Claude paints over whatever the layer below put on its segments.
 	rest := make([]govee.Segment, 0, len(st.Segments))
@@ -246,6 +298,10 @@ func resolvePomo(now time.Time, p *Pomo) Result {
 		why = "pomodoro"
 	}
 	layer := p.Layer
+	if p.Ending != nil && !p.Boundary.IsZero() && !now.Before(p.Boundary.Add(-EndingWarn)) {
+		layer = recolor(layer, *p.Ending)
+		why += " (last minute)"
+	}
 	if !p.FlashSince.IsZero() && !now.Before(p.FlashSince) && now.Before(p.flashEnd()) {
 		// Alternate bright/dim; the first half-step is bright so the flash
 		// starts with a pulse of the color the moment the phase ends.
@@ -257,6 +313,8 @@ func resolvePomo(now time.Time, p *Pomo) Result {
 		}
 		layer.State = st
 		why += " (flashing)"
+	} else if !p.Boundary.IsZero() { // running, not paused or waiting
+		layer = animate(now, layer)
 	}
 	return Result{Source: SourcePomo, Layer: layer, Reason: why}
 }
@@ -309,6 +367,9 @@ func NextChange(now time.Time, in Inputs) (time.Time, bool) {
 	if p := in.Pomo; p != nil {
 		consider(p.Boundary)
 		consider(p.SegmentNext)
+		if p.Ending != nil && !p.Boundary.IsZero() {
+			consider(p.Boundary.Add(-EndingWarn))
+		}
 		if !p.FlashSince.IsZero() && now.Before(p.flashEnd()) {
 			if now.Before(p.FlashSince) {
 				consider(p.FlashSince)
@@ -317,6 +378,9 @@ func NextChange(now time.Time, in Inputs) (time.Time, bool) {
 				consider(p.FlashSince.Add(step * FlashStep))
 			}
 		}
+	}
+	if animating(now, in) {
+		consider(nextAnimStep(now))
 	}
 	if splitActive(in) && in.Claude.Status == "waiting" && in.Caps.SegBrightness {
 		if age := now.Sub(in.Claude.Changed); age >= 0 && age < PulseDuration {

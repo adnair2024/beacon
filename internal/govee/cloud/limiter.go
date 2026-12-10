@@ -2,10 +2,14 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 )
+
+// ErrLocalLimit means the request was held back before it was sent.
+var ErrLocalLimit = errors.New("cloud: local rate limit")
 
 // Limiter is a token bucket. reserve is pure given the clock, so tests drive
 // time directly instead of sleeping.
@@ -57,7 +61,7 @@ func (l *Limiter) Wait(ctx context.Context) error {
 	}
 	if dl, ok := ctx.Deadline(); ok && l.now().Add(d).After(dl) {
 		l.refund()
-		return fmt.Errorf("cloud: local rate limit: would wait %s", d.Round(time.Millisecond))
+		return fmt.Errorf("%w: would wait %s", ErrLocalLimit, d.Round(time.Millisecond))
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
